@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cassandra To-Do App</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#6C5CE7',
+                        secondary: '#A8A4E6',
+                        background: '#F3F4F6',
+                        surface: '#FFFFFF',
+                        danger: '#FF7675'
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-background text-gray-800 min-h-screen font-sans flex items-center justify-center py-10 px-4">
+
+    <div class="w-full max-w-md bg-surface rounded-xl shadow-xl overflow-hidden">
+        <!-- Header -->
+        <div class="bg-primary p-6 text-white text-center">
+            <h1 class="text-3xl font-bold mb-1">My Tasks</h1>
+            <p class="text-secondary text-sm">Powered by Python & Cassandra</p>
+        </div>
+
+        <!-- Input Area -->
+        <div class="p-6 border-b border-gray-100">
+            <div class="relative">
+                <input type="text" id="todoInput" 
+                    class="w-full pl-4 pr-12 py-3 rounded-lg border-2 border-gray-200 focus:border-primary focus:outline-none transition-colors"
+                    placeholder="What needs to be done?">
+                <button onclick="handleAdd()" 
+                    class="absolute right-2 top-2 bottom-2 bg-primary text-white rounded-md px-4 hover:bg-opacity-90 transition-all">
+                    <i class="fas fa-plus"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- Filter Tabs -->
+        <div class="flex justify-center space-x-4 py-4 text-sm font-medium text-gray-500">
+            <button onclick="setFilter('all')" id="filter-all" class="filter-btn text-primary">All</button>
+            <button onclick="setFilter('active')" id="filter-active" class="filter-btn hover:text-primary">Active</button>
+            <button onclick="setFilter('completed')" id="filter-completed" class="filter-btn hover:text-primary">Completed</button>
+        </div>
+
+        <!-- List Area -->
+        <ul id="todoList" class="divide-y divide-gray-100 max-h-[60vh] overflow-y-auto px-6 pb-6">
+            <!-- Items will be injected here -->
+        </ul>
+        
+        <!-- Empty State -->
+        <div id="emptyState" class="hidden text-center py-10">
+            <div class="text-gray-300 text-6xl mb-4"><i class="fas fa-clipboard-check"></i></div>
+            <p class="text-gray-400">No tasks found. Add one above!</p>
+        </div>
+    </div>
+
+    <script>
+        /* * ==========================================
+         * API SERVICE LAYER
+         * ==========================================
+         * Currently set to use LocalStorage for the Preview.
+         * To use the Python/Cassandra backend:
+         * 1. Run the python script.
+         * 2. Set USE_API = true below.
+         */
+        
+        const USE_API = true; // Set to true to connect to Python Backend
+        const API_URL = 'http://localhost:5000/todos';
+
+        class TodoService {
+            // --- Local Storage Implementation (For Preview) ---
+            static getLocal() {
+                return JSON.parse(localStorage.getItem('todos') || '[]');
+            }
+
+            static saveLocal(todos) {
+                localStorage.setItem('todos', JSON.stringify(todos));
+            }
+
+            // --- API Implementation (For Production) ---
+            static async getAll() {
+                if (!USE_API) return this.getLocal();
+                try {
+                    const res = await fetch(API_URL);
+                    return await res.json();
+                } catch (e) { console.error(e); return []; }
+            }
+
+            static async add(title) {
+                const todo = { id: crypto.randomUUID(), title, completed: false, created_at: new Date().toISOString() };
+                
+                if (!USE_API) {
+                    const todos = this.getLocal();
+                    todos.unshift(todo);
+                    this.saveLocal(todos);
+                    return todo;
+                }
+
+                const res = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ title })
+                });
+                return await res.json();
+            }
+
+            static async toggle(id, completed) {
+                if (!USE_API) {
+                    const todos = this.getLocal();
+                    const todo = todos.find(t => t.id === id);
+                    if (todo) {
+                        todo.completed = completed;
+                        this.saveLocal(todos);
+                    }
+                    return;
+                }
+
+                await fetch(`${API_URL}/${id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ completed })
+                });
+            }
+
+            static async delete(id) {
+                if (!USE_API) {
+                    const todos = this.getLocal().filter(t => t.id !== id);
+                    this.saveLocal(todos);
+                    return;
+                }
+
+                await fetch(`${API_URL}/${id}`, { method: 'DELETE' });
+            }
+        }
+
+        /* * ==========================================
+         * UI LOGIC
+         * ==========================================
+         */
+        
+        let currentFilter = 'all';
+        const input = document.getElementById('todoInput');
+        const list = document.getElementById('todoList');
+        const emptyState = document.getElementById('emptyState');
+
+        // Initial Load
+        document.addEventListener('DOMContentLoaded', renderTodos);
+
+        // Enter key support
+        input.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') handleAdd();
+        });
+
+        async function handleAdd() {
+            const title = input.value.trim();
+            if (!title) return;
+
+            // Optimistic UI update could go here, but we'll wait for "server" for simplicity
+            await TodoService.add(title);
+            input.value = '';
+            renderTodos();
+        }
+
+        async function handleToggle(id, checkbox) {
+            const isChecked = checkbox.checked;
+            await TodoService.toggle(id, isChecked);
+            renderTodos();
+        }
+
+        async function handleDelete(id) {
+            if(confirm('Delete this task?')) {
+                await TodoService.delete(id);
+                renderTodos();
+            }
+        }
+
+        function setFilter(filter) {
+            currentFilter = filter;
+            
+            // Update UI buttons
+            document.querySelectorAll('.filter-btn').forEach(btn => {
+                if(btn.id === `filter-${filter}`) {
+                    btn.classList.add('text-primary');
+                    btn.classList.remove('text-gray-500', 'hover:text-primary');
+                } else {
+                    btn.classList.remove('text-primary');
+                    btn.classList.add('text-gray-500', 'hover:text-primary');
+                }
+            });
+
+            renderTodos();
+        }
+
+        async function renderTodos() {
+            const todos = await TodoService.getAll();
+            
+            const filteredTodos = todos.filter(todo => {
+                if (currentFilter === 'active') return !todo.completed;
+                if (currentFilter === 'completed') return todo.completed;
+                return true;
+            });
+
+            list.innerHTML = '';
+
+            if (filteredTodos.length === 0) {
+                emptyState.classList.remove('hidden');
+            } else {
+                emptyState.classList.add('hidden');
+                
+                filteredTodos.forEach(todo => {
+                    const li = document.createElement('li');
+                    li.className = 'group flex items-center justify-between py-4 transition-all hover:bg-gray-50 -mx-4 px-4 rounded-lg';
+                    
+                    li.innerHTML = `
+                        <div class="flex items-center gap-4 flex-1">
+                            <label class="relative flex items-center p-0 rounded-full cursor-pointer">
+                                <input type="checkbox" 
+                                    class="peer relative appearance-none w-6 h-6 border-2 border-gray-300 rounded-full checked:bg-primary checked:border-primary transition-all cursor-pointer"
+                                    ${todo.completed ? 'checked' : ''}
+                                    onchange="handleToggle('${todo.id}', this)"
+                                >
+                                <i class="fas fa-check text-white absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-xs opacity-0 peer-checked:opacity-100 transition-opacity"></i>
+                            </label>
+                            <span class="${todo.completed ? 'line-through text-gray-400' : 'text-gray-700'} font-medium select-none cursor-pointer flex-1 transition-colors" onclick="this.previousElementSibling.click()">
+                                ${escapeHtml(todo.title)}
+                            </span>
+                        </div>
+                        <button onclick="handleDelete('${todo.id}')" class="text-gray-300 hover:text-danger opacity-0 group-hover:opacity-100 transition-all p-2">
+                            <i class="fas fa-trash-alt"></i>
+                        </button>
+                    `;
+                    list.appendChild(li);
+                });
+            }
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+    </script>
+</body>
+</html>
